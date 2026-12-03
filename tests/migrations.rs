@@ -696,3 +696,38 @@ async fn migrate_fails_fast_when_the_database_server_is_not_running() -> laravel
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_migrator_runs_a_separate_set_on_a_named_connection() -> laravel::Result<()> {
+    let root = TempDir::new("migrator");
+    let file = root.join("tenant.sqlite");
+    let app = Application::configure()
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.connections.insert("primary".into(), memory());
+            config.database.connections.insert(
+                "tenant".into(),
+                ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())),
+            );
+        })
+        .with_migrations(users())
+        .create();
+    let tenant = audits();
+    let migrator = db::Migrator {
+        connection: app.resolve::<DatabaseManager>().await.connection("tenant")?,
+        migrations: &tenant,
+    };
+
+    assert!(!migrator.has_run().await?);
+    let mut started = Vec::new();
+    assert_eq!(migrator.migrate(|name| started.push(name.to_owned())).await?, 1);
+    assert_eq!(started, [AUDITS]);
+    assert_eq!(migrator.migrate(|_| {}).await?, 0);
+
+    let ran: Vec<db::Ran> = migrator.ran().await?;
+    let ran: Vec<_> = ran.into_iter().map(|ran| (ran.name, ran.batch)).collect();
+    assert_eq!(ran, self::ran(&[(AUDITS, 1)]));
+    assert_eq!(schema(&app, "tenant").await?, ["audits", "migrations"]);
+    assert!(schema(&app, "primary").await?.is_empty());
+    Ok(())
+}
