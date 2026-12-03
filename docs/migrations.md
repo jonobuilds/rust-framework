@@ -16,6 +16,7 @@
 - [Registering migrations](#registering-migrations)
     - [Rebuilding after adding a migration](#rebuilding-after-adding-a-migration)
     - [Package migrations](#package-migrations)
+    - [Running a separate set of migrations](#running-a-separate-set-of-migrations)
 - [Squashing migrations](#squashing-migrations)
 - [Testing](#testing)
 
@@ -285,6 +286,26 @@ fn register(&self, app: &mut Registrar) {
 ```
 
 The path is relative to the package's `Cargo.toml`, and the package needs a `build.rs` watching `database/migrations`, as covered in the [package development guide](packages.md#migrations).
+
+<a name="running-a-separate-set-of-migrations"></a>
+### Running a separate set of migrations
+
+Registered migrations all belong to one set. A package that keeps its own schema on another connection, such as one database for each customer, can run a separate set with `Migrator` instead. `migrate` runs the set's pending migrations in one new batch and records them in that connection's `migrations` table, and `ran` returns what the table records:
+
+```rust
+use laravel::db::{self, Migrator};
+
+let migrations = db::migrations!("database/migrations/customer");
+let migrator = Migrator {
+    connection: db::connection("customer")?,
+    migrations: &migrations,
+};
+
+let count = migrator.migrate(|name| println!("Migrating {name}")).await?;
+let ran = migrator.ran().await?;
+```
+
+Like `migrate`, `Migrator` does not take a lock, so run it for a connection from one place at a time.
 
 <a name="squashing-migrations"></a>
 ## Squashing migrations
